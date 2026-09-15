@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/auth";
+import { getApContactIds } from "@/lib/ap";
 import Link from "next/link";
 import { Plus, Upload } from "lucide-react";
 import ContactsTable from "./ContactsTable";
@@ -54,34 +55,10 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
     .eq("ricontattare_dopo", true)
     .is("appointment_date", null);
 
-  // AP: contatti con >= 2 messaggi WhatsApp inbound con contenuto reale e senza appuntamento
-  // Esclude righe con contenuto NULL/vuoto (artefatto del flusso di avvio conversazione,
-  // non una vera risposta del cliente) e risposte troppo brevi per essere un segnale di interesse.
-  const AP_THRESHOLD = 2;
-  const AP_MIN_MESSAGE_LENGTH = 3;
-  const { data: inboundData } = await supabase
-    .from("interactions")
-    .select("contact_id, contenuto")
-    .eq("tipo", "whatsapp_inbound");
-
-  const inboundCounts: Record<number, number> = {};
-  for (const r of inboundData ?? []) {
-    const text = (r.contenuto ?? "").trim();
-    if (text.length < AP_MIN_MESSAGE_LENGTH) continue;
-    inboundCounts[r.contact_id] = (inboundCounts[r.contact_id] ?? 0) + 1;
-  }
-  const apIds = Object.entries(inboundCounts)
-    .filter(([, n]) => n >= AP_THRESHOLD)
-    .map(([id]) => Number(id));
-
-  const { count: apCount } = apIds.length > 0
-    ? await supabase
-        .from("contacts")
-        .select("id", { count: "exact", head: true })
-        .in("id", apIds)
-        .is("appointment_date", null)
-        .or("ricontattare_dopo.is.null,ricontattare_dopo.eq.false")
-    : { count: 0 };
+  // AP: vedi lib/ap.ts per la definizione (>= 2 messaggi WhatsApp inbound con
+  // contenuto reale, senza appuntamento, non marcati "ricontattare dopo").
+  const apIds = await getApContactIds();
+  const apCount = apIds.length;
 
   // Query contatti con filtro cartella
   let query = supabase
@@ -107,14 +84,7 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
       .eq("ricontattare_dopo", true)
       .is("appointment_date", null);
   } else if (folderParam === "AP") {
-    if (apIds.length > 0) {
-      query = query
-        .in("id", apIds)
-        .is("appointment_date", null)
-        .or("ricontattare_dopo.is.null,ricontattare_dopo.eq.false");
-    } else {
-      query = query.in("id", [-1]);
-    }
+    query = query.in("id", apIds.length > 0 ? apIds : [-1]);
   } else if (folderParam) {
     query = query.eq("folder_id", Number(folderParam));
   }

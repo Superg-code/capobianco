@@ -29,6 +29,7 @@ CRM_API_TOKEN=<static Bearer token for n8n>
 N8N_WEBHOOK_BASE_URL=https://n8n.srv1533428.hstgr.cloud  # used by start-whatsapp route
 RESEND_API_KEY=re_...                                      # Resend API key for email notifications
 EMAIL_FROM=Capobianco CRM <noreply@capobiancocrm.com>     # optional, this is the default
+CRON_SECRET=<random string>                                 # authenticates Vercel Cron requests to /api/cron/*
 
 # WhatsApp Business API (Meta)
 WHATSAPP_ACCESS_TOKEN=<permanent System User token>
@@ -83,7 +84,7 @@ Contacts can be organized into named folders (`contact_folders` table). Each con
 - **RSA** — `wa_contact_id IS NOT NULL AND ultima_interazione IS NOT NULL AND appointment_date IS NULL` (replied via WA, no appointment booked)
 - **NR** — `wa_contact_id IS NOT NULL AND ultima_interazione IS NULL` (never replied)
 - **RD** — `ricontattare_dopo = true AND appointment_date IS NULL` (explicitly asked to be recontacted later). Toggled manually from the contact detail page via a button that calls `PATCH /api/contacts/[id]` with `{ ricontattare_dopo: bool }`. Contacts with `ricontattare_dopo = true` are automatically excluded from AP.
-- **AP** — contacts with ≥ 2 `whatsapp_inbound` interactions AND `appointment_date IS NULL` AND `ricontattare_dopo IS NOT TRUE` (high engagement). Computed in-memory in `page.tsx`: fetches all `whatsapp_inbound` rows from `interactions`, groups by `contact_id`, then filters contacts by the resulting ID list. The threshold constant `AP_THRESHOLD = 2` is defined in `page.tsx`.
+- **AP** — contacts with ≥ 2 `whatsapp_inbound` interactions that have real content (non-null, non-empty, ≥ 3 chars after trim — excludes a phantom NULL-content row logged automatically when a conversation is (re)started) AND `appointment_date IS NULL` AND `ricontattare_dopo IS NOT TRUE`. Logic lives in `lib/ap.ts` (`getApContactIds()` / `getApCount()`), used by both `page.tsx` and the weekly digest cron below — do not duplicate this logic elsewhere.
 
 **Critical — `ultima_interazione` behavior**: this field is set ONLY by n8n workflow `00 WhatsApp Ingresso` when a contact replies via WA. It is NOT set at contact creation (the `POST /api/contacts` route intentionally omits it). A contact with `ultima_interazione IS NOT NULL` has genuinely replied on WhatsApp.
 
@@ -106,6 +107,14 @@ Email is sent in two places:
 `GET /api/test-email?to=<address>` (admin only) — diagnostic endpoint to verify Resend works from Vercel without creating a real appointment.
 
 `POST /api/appointments/email-notify` (admin/Bearer auth) — standalone endpoint that accepts `{ appointment_id }`, fetches appointment + salesperson, sends email. Created for n8n use but currently n8n calls Resend directly.
+
+### Weekly AP Digest (Cron)
+
+`GET /api/cron/weekly-ap-digest` — triggered by Vercel Cron (`vercel.json`, schedule `0 7 * * 1`, i.e. Monday 07:00 UTC ≈ 09:00 CEST / 08:00 CET — Vercel Cron has no timezone support, so this drifts by 1h across the DST change; adjust the cron string if exact local time matters more than the DST-relative approximation). Auth: requires header `Authorization: Bearer $CRON_SECRET` (not session/Bearer-CRM_API_TOKEN like other routes — this is a separate secret since Vercel Cron calls it directly, not via the UI or n8n).
+
+Computes the current AP count via `getApCount()` (`lib/ap.ts`). If 0, sends nothing and returns `{ skipped: true }`. Otherwise emails every `role = 'salesperson'` user (not admins) with a subject/body containing the count and a randomly-picked ironic one-liner from a fixed pool in the route file, via `sendEmail()` (`lib/email.ts`). Returns `{ apCount, sent, failed }`. Per-recipient failures are logged and don't block the rest of the batch.
+
+Manual test locally: `curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/weekly-ap-digest`. The actual scheduled trigger only fires on the deployed Vercel production environment.
 
 ### Appointments
 `/api/appointments` (GET/POST) and `/api/appointments/[id]` (PATCH/DELETE) use `getSessionOrToken` — accessible from both browser and n8n. Salespersons see only their own appointments; admins see all. POST also updates `contacts.appointment_date` and `contacts.appointment_status`. The `/calendario` page is a full monthly calendar with chip-per-day display and a chronological list below the grid.
