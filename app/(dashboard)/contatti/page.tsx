@@ -54,15 +54,20 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
     .eq("ricontattare_dopo", true)
     .is("appointment_date", null);
 
-  // AP: contatti con >= 2 messaggi WhatsApp inbound e senza appuntamento
+  // AP: contatti con >= 2 messaggi WhatsApp inbound con contenuto reale e senza appuntamento
+  // Esclude righe con contenuto NULL/vuoto (artefatto del flusso di avvio conversazione,
+  // non una vera risposta del cliente) e risposte troppo brevi per essere un segnale di interesse.
   const AP_THRESHOLD = 2;
+  const AP_MIN_MESSAGE_LENGTH = 3;
   const { data: inboundData } = await supabase
     .from("interactions")
-    .select("contact_id")
+    .select("contact_id, contenuto")
     .eq("tipo", "whatsapp_inbound");
 
   const inboundCounts: Record<number, number> = {};
   for (const r of inboundData ?? []) {
+    const text = (r.contenuto ?? "").trim();
+    if (text.length < AP_MIN_MESSAGE_LENGTH) continue;
     inboundCounts[r.contact_id] = (inboundCounts[r.contact_id] ?? 0) + 1;
   }
   const apIds = Object.entries(inboundCounts)

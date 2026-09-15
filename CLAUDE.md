@@ -54,6 +54,7 @@ Folder/tag tables (migration v2, added via Supabase SQL Editor — see `scripts/
 - `contact_tags` — many-to-many join (`contact_id`, `tag_id`)
 - `folder_tags` — many-to-many join (`folder_id`, `tag_id`)
 - `contacts.folder_id` — FK to `contact_folders`, nullable
+- `contacts.ricontattare_dopo` — `BOOLEAN DEFAULT FALSE`; set via toggle in contact detail UI or by n8n; drives the RD virtual folder
 
 `lib/db.ts` exports only TypeScript types (`User`, `Contact`, `Sale`, `Activity`, `Appointment`, `ContactFolder`, `Tag`) — no database connection.
 
@@ -78,9 +79,13 @@ Nested join results from Supabase (e.g., `contact:contacts(first_name,last_name)
 
 ### Contact Folders & Tags
 
-Contacts can be organized into named folders (`contact_folders` table). Each contact has a nullable `folder_id`. Two special **virtual folders** exist as smart filters (no DB row — computed at query time):
+Contacts can be organized into named folders (`contact_folders` table). Each contact has a nullable `folder_id`. Four special **virtual folders** exist as smart filters (no DB row — computed at query time):
 - **RSA** — `wa_contact_id IS NOT NULL AND ultima_interazione IS NOT NULL AND appointment_date IS NULL` (replied via WA, no appointment booked)
 - **NR** — `wa_contact_id IS NOT NULL AND ultima_interazione IS NULL` (never replied)
+- **RD** — `ricontattare_dopo = true AND appointment_date IS NULL` (explicitly asked to be recontacted later). Toggled manually from the contact detail page via a button that calls `PATCH /api/contacts/[id]` with `{ ricontattare_dopo: bool }`. Contacts with `ricontattare_dopo = true` are automatically excluded from AP.
+- **AP** — contacts with ≥ 2 `whatsapp_inbound` interactions AND `appointment_date IS NULL` AND `ricontattare_dopo IS NOT TRUE` (high engagement). Computed in-memory in `page.tsx`: fetches all `whatsapp_inbound` rows from `interactions`, groups by `contact_id`, then filters contacts by the resulting ID list. The threshold constant `AP_THRESHOLD = 2` is defined in `page.tsx`.
+
+**Critical — `ultima_interazione` behavior**: this field is set ONLY by n8n workflow `00 WhatsApp Ingresso` when a contact replies via WA. It is NOT set at contact creation (the `POST /api/contacts` route intentionally omits it). A contact with `ultima_interazione IS NOT NULL` has genuinely replied on WhatsApp.
 
 API routes: `GET/POST /api/folders`, `PATCH/DELETE /api/folders/[id]`, `POST/DELETE /api/folders/[id]/tags`.
 
@@ -139,6 +144,8 @@ API routes that n8n calls accept `Authorization: Bearer <CRM_API_TOKEN>` via `li
 **Critical — session_id continuity**: `HTTP_Trigger_Agent02` in `00 WhatsApp Ingresso` passes `conversation_session_id: $json.n8n_session_id || $json.contact_id`. This must use `n8n_session_id` (the value set by workflow 01) so that `HTTP_Load_History` in 01b can find the full conversation history. If this falls back to `contact_id`, each inbound reply appears as a new conversation and context is lost.
 
 **01b AI Turn Handler**: runs synchronously (no WAIT node). Loads interaction history from `interactions` table (scoped to the current `conversation_session_id`), calls GPT-4o, sends WA reply, then optionally creates/updates an appointment and archives a conversation summary. The `RESPOND_Ack` node fires immediately with `{"started": true}` (responseMode: responseNode) so the caller is not blocked.
+
+**Interaction `tipo` values** (confirmed from production data): `whatsapp_inbound` (customer reply), `whatsapp_outbound` (AI reply sent), `conversation_summary` (AI-generated summary saved at end of session). These are set by n8n HTTP Request nodes — not by the CRM API.
 
 **Contact detail page** (`/contatti/[id]`): the Server Component fetches conversation summaries (`interactions` where `tipo='conversation_summary'`) and distinct session count, passing them as props to `ContactDetailClient`. The client shows: conversation count, last contact date (`ultima_interazione`), active-session badge (`n8n_session_id`), collapsible archive of past summaries, and always-visible WhatsApp start button (re-starting is allowed).
 
