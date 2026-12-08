@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { Search, ChevronLeft, ChevronRight, Users, Mail, Phone, Building2, FolderInput, X, Check } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, Users, Mail, Phone, Building2, FolderInput, X, Check, PhoneCall, ShoppingBag, Loader2 } from "lucide-react";
 
 type Contact = {
   id: number;
@@ -16,7 +16,14 @@ type Contact = {
   created_by_name: string | null;
   updated_at: string;
   folder_id: number | null;
+  contattato_at: string | null;
+  ha_comprato: boolean;
 };
+
+type ContattatoModal =
+  | { step: "ask"; contact: Contact }
+  | { step: "nota"; contact: Contact }
+  | { step: "undo"; contact: Contact };
 
 type Tag = { id: number; name: string; color: string };
 type FolderItem = { id: number; name: string; contact_count: number };
@@ -49,6 +56,45 @@ export default function ContactsTable({
   const [movingTo, setMovingTo] = useState<number | null | "clear">(undefined as unknown as null);
   const [showMoveDropdown, setShowMoveDropdown] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [ccModal, setCcModal] = useState<ContattatoModal | null>(null);
+  const [nota, setNota] = useState("");
+  const [ccSaving, setCcSaving] = useState(false);
+  const [ccError, setCcError] = useState<string | null>(null);
+
+  function openContattato(contact: Contact, e: React.MouseEvent) {
+    e.stopPropagation();
+    setNota("");
+    setCcError(null);
+    setCcModal({ step: contact.contattato_at ? "undo" : "ask", contact });
+  }
+
+  function closeContattato() {
+    if (ccSaving) return;
+    setCcModal(null);
+  }
+
+  async function submitContattato(withNota: boolean) {
+    if (!ccModal) return;
+    setCcSaving(true);
+    setCcError(null);
+    try {
+      const undo = ccModal.step === "undo";
+      const res = await fetch(`/api/contacts/${ccModal.contact.id}/contattato`, {
+        method: undo ? "DELETE" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: undo ? undefined : JSON.stringify(withNota ? { nota } : {}),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setCcError(data.error ?? "Errore durante il salvataggio");
+        return;
+      }
+      setCcModal(null);
+      router.refresh();
+    } finally {
+      setCcSaving(false);
+    }
+  }
 
   function handleSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -203,6 +249,8 @@ export default function ContactsTable({
                   <th className="text-left px-4 py-3 text-xs font-bold text-text-muted uppercase tracking-wide">Città</th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-text-muted uppercase tracking-wide">Tag</th>
                   <th className="text-left px-4 py-3 text-xs font-bold text-text-muted uppercase tracking-wide">Inserito da</th>
+                  <th className="text-left px-4 py-3 text-xs font-bold text-text-muted uppercase tracking-wide">Acquisto</th>
+                  <th className="text-left px-4 py-3 text-xs font-bold text-text-muted uppercase tracking-wide">Contattato</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
@@ -276,6 +324,37 @@ export default function ContactsTable({
                         ) : "—"}
                       </td>
                       <td className="px-4 py-3.5 text-sm text-text-muted">{contact.created_by_name ?? "—"}</td>
+                      <td className="px-4 py-3.5">
+                        {contact.ha_comprato ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-700 whitespace-nowrap">
+                            <ShoppingBag className="w-3 h-3" /> Ha comprato
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-gray-100 text-text-muted whitespace-nowrap">
+                            Non ha comprato
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        {contact.contattato_at ? (
+                          <button
+                            onClick={(e) => openContattato(contact, e)}
+                            title={`Contattato il ${new Date(contact.contattato_at).toLocaleDateString("it-IT")} — clicca per annullare`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-green-50 text-green-700 border border-green-200 hover:bg-green-100 whitespace-nowrap"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {new Date(contact.contattato_at).toLocaleDateString("it-IT")}
+                          </button>
+                        ) : (
+                          <button
+                            onClick={(e) => openContattato(contact, e)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-brand hover:bg-brand-dark text-text whitespace-nowrap transition-colors"
+                          >
+                            <PhoneCall className="w-3.5 h-3.5" />
+                            Contattato
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -312,6 +391,109 @@ export default function ContactsTable({
             >
               Successiva <ChevronRight className="w-4 h-4" />
             </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Popup "Contattato" */}
+      {ccModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={closeContattato} />
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-heading font-bold text-text text-lg">
+                {ccModal.contact.first_name} {ccModal.contact.last_name}
+              </h2>
+              <button onClick={closeContattato} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                <X className="w-4 h-4 text-text-muted" />
+              </button>
+            </div>
+
+            {ccModal.step === "ask" && (
+              <>
+                <p className="text-sm text-text">Vuoi aggiungere una nota?</p>
+                <div className="flex gap-3 justify-end">
+                  <button
+                    onClick={() => submitContattato(false)}
+                    disabled={ccSaving}
+                    className="flex items-center gap-2 px-4 py-2 text-sm font-semibold border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    {ccSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+                    No
+                  </button>
+                  <button
+                    onClick={() => setCcModal({ step: "nota", contact: ccModal.contact })}
+                    disabled={ccSaving}
+                    className="px-5 py-2 bg-brand hover:bg-brand-dark text-text font-semibold text-sm rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    Sì
+                  </button>
+                </div>
+              </>
+            )}
+
+            {ccModal.step === "nota" && (
+              <>
+                <textarea
+                  autoFocus
+                  value={nota}
+                  onChange={(e) => setNota(e.target.value)}
+                  rows={4}
+                  placeholder="Scrivi la nota…"
+                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
+                />
+                <div className="flex gap-3 justify-end">
+                  <button
+                    onClick={() => setCcModal({ step: "ask", contact: ccModal.contact })}
+                    disabled={ccSaving}
+                    className="px-4 py-2 text-sm font-semibold border border-gray-200 rounded-lg hover:bg-gray-50"
+                  >
+                    Indietro
+                  </button>
+                  <button
+                    onClick={() => submitContattato(true)}
+                    disabled={ccSaving || !nota.trim()}
+                    className="flex items-center gap-2 px-5 py-2 bg-brand hover:bg-brand-dark text-text font-semibold text-sm rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {ccSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+                    Salva nota
+                  </button>
+                </div>
+              </>
+            )}
+
+            {ccModal.step === "undo" && (
+              <>
+                <p className="text-sm text-text">
+                  Contattato il {new Date(ccModal.contact.contattato_at!).toLocaleDateString("it-IT")}.
+                  Vuoi annullare e rimuoverlo dai clienti contattati?
+                </p>
+                {ccModal.contact.ha_comprato && (
+                  <p className="text-xs text-text-muted">
+                    Nota: avendo un acquisto, resterà comunque tra i clienti contattati.
+                  </p>
+                )}
+                <div className="flex gap-3 justify-end">
+                  <button
+                    onClick={closeContattato}
+                    disabled={ccSaving}
+                    className="px-4 py-2 text-sm font-semibold border border-gray-200 rounded-lg hover:bg-gray-50"
+                  >
+                    Chiudi
+                  </button>
+                  <button
+                    onClick={() => submitContattato(false)}
+                    disabled={ccSaving}
+                    className="flex items-center gap-2 px-5 py-2 bg-red-500 hover:bg-red-600 text-white font-semibold text-sm rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    {ccSaving && <Loader2 className="w-4 h-4 animate-spin" />}
+                    Annulla contattato
+                  </button>
+                </div>
+              </>
+            )}
+
+            {ccError && <p className="text-xs text-red-600">{ccError}</p>}
           </div>
         </div>
       )}

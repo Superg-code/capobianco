@@ -238,3 +238,11 @@ AS $$
   GROUP BY u.id, u.name
   ORDER BY vendite_vinte DESC, valore_totale DESC;
 $$;
+
+-- ============================================================
+-- MIGRATION v3 — Clienti contattati
+-- ============================================================
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS ricontattare_dopo BOOLEAN DEFAULT FALSE;
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS contattato_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_contacts_contattato ON contacts(contattato_at);
+CREATE INDEX IF NOT EXISTS idx_sales_contact ON sales(contact_id);

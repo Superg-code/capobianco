@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   FolderOpen, Folder, Plus, Pencil, Trash2, X, Check,
   Users, MessageSquare, PhoneOff, MessageCircle,
-  Loader2, CheckCircle2, AlertCircle, PhoneForwarded, Star,
+  Loader2, CheckCircle2, AlertCircle, PhoneForwarded, Star, UserCheck,
 } from "lucide-react";
 
 type FolderItem = {
@@ -23,6 +23,7 @@ type Props = {
   nrCount: number;
   rdCount: number;
   apCount: number;
+  ccCount: number;
 };
 
 type WaPhase = "idle" | "confirm" | "running" | "done";
@@ -37,6 +38,7 @@ export default function FoldersPanel({
   nrCount,
   rdCount,
   apCount,
+  ccCount,
 }: Props) {
   const router = useRouter();
   const [folders, setFolders] = useState(initialFolders);
@@ -231,6 +233,19 @@ export default function FoldersPanel({
           <span className="flex-1 truncate">AP</span>
           {apCount > 0 && (
             <span className="text-xs font-semibold tabular-nums">{apCount}</span>
+          )}
+        </div>
+
+        {/* CC - Clienti contattati */}
+        <div
+          onClick={() => navigate("CC")}
+          className={`${itemBase} ${activeFolder === "CC" ? activeClass : inactiveClass}`}
+          title="Clienti segnati come contattati o che hanno acquistato"
+        >
+          <UserCheck className="w-4 h-4 flex-shrink-0 text-green-500" />
+          <span className="flex-1 truncate">Clienti contattati</span>
+          {ccCount > 0 && (
+            <span className="text-xs font-semibold tabular-nums">{ccCount}</span>
           )}
         </div>
 

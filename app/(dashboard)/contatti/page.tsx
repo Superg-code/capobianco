@@ -1,6 +1,7 @@
 import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/auth";
 import { getApContactIds } from "@/lib/ap";
+import { getVendutiContactIds, ccOrFilter } from "@/lib/contattati";
 import Link from "next/link";
 import { Plus, Upload } from "lucide-react";
 import ContactsTable from "./ContactsTable";
@@ -60,11 +61,18 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
   const apIds = await getApContactIds();
   const apCount = apIds.length;
 
+  // CC — Clienti contattati: marcati "contattato" oppure con almeno una vendita "vinto"
+  const allVendutiIds = await getVendutiContactIds();
+  const { count: ccCount } = await supabase
+    .from("contacts")
+    .select("id", { count: "exact", head: true })
+    .or(ccOrFilter(allVendutiIds));
+
   // Query contatti con filtro cartella
   let query = supabase
     .from("contacts")
     .select(
-      "id, first_name, last_name, email, phone, company, city, updated_at, folder_id, wa_contact_id, ultima_interazione, appointment_date, creator:users!created_by_id(name)",
+      "id, first_name, last_name, email, phone, company, city, updated_at, folder_id, wa_contact_id, ultima_interazione, appointment_date, contattato_at, creator:users!created_by_id(name)",
       { count: "exact" }
     )
     .order("updated_at", { ascending: false })
@@ -83,6 +91,8 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
     query = query
       .eq("ricontattare_dopo", true)
       .is("appointment_date", null);
+  } else if (folderParam === "CC") {
+    query = query.or(ccOrFilter(allVendutiIds));
   } else if (folderParam === "AP") {
     query = query.in("id", apIds.length > 0 ? apIds : [-1]);
   } else if (folderParam) {
@@ -109,10 +119,13 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
     id: number; first_name: string; last_name: string; email: string | null;
     phone: string | null; company: string | null; city: string | null;
     created_by_name: string | null; updated_at: string; folder_id: number | null;
+    contattato_at: string | null;
   }[];
 
   // Carica tag per ogni contatto in un'unica query
   const contactIds = contacts.map((c) => c.id);
+  const vendutiSet = new Set(allVendutiIds);
+  const contactsWithPurchase = contacts.map((c) => ({ ...c, ha_comprato: vendutiSet.has(c.id) }));
   let tagsMap: Record<number, { id: number; name: string; color: string }[]> = {};
   if (contactIds.length > 0) {
     const { data: ctData } = await supabase
@@ -135,6 +148,7 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
     : folderParam === "NR" ? "NR — Non risposto"
     : folderParam === "RD" ? "RD — Ricontattare dopo"
     : folderParam === "AP" ? "AP — Alto potenziale"
+    : folderParam === "CC" ? "CC — Clienti contattati"
     : folderParam
     ? (foldersWithCount.find((f) => String(f.id) === folderParam)?.name ?? "Cartella")
     : null;
@@ -155,7 +169,7 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
         <div className="flex gap-3 flex-wrap justify-end">
           {isAdmin && <BulkWhatsAppButton />}
           <Link
-            href={`/contatti/importa${folderParam && folderParam !== "RSA" && folderParam !== "NR" ? `?folder=${folderParam}` : ""}`}
+            href={`/contatti/importa${folderParam && !["RSA", "NR", "RD", "AP", "CC"].includes(folderParam) ? `?folder=${folderParam}` : ""}`}
             className="flex items-center gap-2 border border-gray-200 hover:bg-gray-50 text-text font-semibold text-sm px-4 py-2 rounded-lg transition-colors"
           >
             <Upload className="w-4 h-4" />
@@ -183,13 +197,14 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
             nrCount={nrCount ?? 0}
             rdCount={rdCount ?? 0}
             apCount={apCount ?? 0}
+            ccCount={ccCount ?? 0}
           />
         </div>
 
         {/* Tabella contatti */}
         <div className="flex-1 min-w-0">
           <ContactsTable
-            contacts={contacts}
+            contacts={contactsWithPurchase}
             tagsMap={tagsMap}
             folders={foldersWithCount}
             total={total}

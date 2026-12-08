@@ -45,6 +45,7 @@ export type Contact = {
   conversation_summary: string | null;
   folder_id: number | null;
   ricontattare_dopo: boolean | null;
+  contattato_at: string | null;
 };
 
 export type ContactFolder = {

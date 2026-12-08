@@ -40,6 +40,7 @@ export type Database = {
           ultima_interazione: string | null; fonte: string | null; provincia: string | null;
           conversation_summary: string | null; folder_id: number | null;
           ricontattare_dopo: boolean | null;
+          contattato_at: string | null;
         };
         Insert: {
           id?: number; first_name: string; last_name: string;
@@ -59,6 +60,7 @@ export type Database = {
           ultima_interazione?: string | null; fonte?: string | null; provincia?: string | null;
           conversation_summary?: string | null; folder_id?: number | null;
           ricontattare_dopo?: boolean | null;
+          contattato_at?: string | null;
         };
         Update: {
           id?: number; first_name?: string; last_name?: string;
@@ -78,6 +80,7 @@ export type Database = {
           ultima_interazione?: string | null; fonte?: string | null; provincia?: string | null;
           conversation_summary?: string | null; folder_id?: number | null;
           ricontattare_dopo?: boolean | null;
+          contattato_at?: string | null;
         };
         Relationships: [
           { foreignKeyName: "contacts_created_by_id_fkey"; columns: ["created_by_id"]; referencedRelation: "users"; referencedColumns: ["id"] }
