@@ -28,6 +28,13 @@ export async function POST(
     .update({ n8n_session_id: conversationSessionId })
     .eq("id", contactId);
 
+  // Una conversazione commerciale sostituisce un'eventuale campagna attiva
+  // (update separato: non deve bloccare il flusso se la colonna manca)
+  await supabase
+    .from("contacts")
+    .update({ active_campaign_id: null })
+    .eq("id", contactId);
+
   try {
     const res = await fetch(`${n8nBase}/webhook/capobianco/avvia-conversazione`, {
       method: "POST",

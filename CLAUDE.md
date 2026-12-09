@@ -153,13 +153,25 @@ API routes that n8n calls accept `Authorization: Bearer <CRM_API_TOKEN>` via `li
 
 **Critical — session_id continuity**: `HTTP_Trigger_Agent02` in `00 WhatsApp Ingresso` passes `conversation_session_id: $json.n8n_session_id || $json.contact_id`. This must use `n8n_session_id` (the value set by workflow 01) so that `HTTP_Load_History` in 01b can find the full conversation history. If this falls back to `contact_id`, each inbound reply appears as a new conversation and context is lost.
 
-**01b AI Turn Handler**: runs synchronously (no WAIT node). Loads interaction history from `interactions` table (scoped to the current `conversation_session_id`), calls GPT-4o, sends WA reply, then optionally creates/updates an appointment and archives a conversation summary. The `RESPOND_Ack` node fires immediately with `{"started": true}` (responseMode: responseNode) so the caller is not blocked.
+**01b AI Turn Handler** (note: `HTTP_OpenAI_Analyze` actually calls the Anthropic API, model `claude-opus-4-7`): runs synchronously (no WAIT node). Loads interaction history from `interactions` table (scoped to the current `conversation_session_id`), calls GPT-4o, sends WA reply, then optionally creates/updates an appointment and archives a conversation summary. The `RESPOND_Ack` node fires immediately with `{"started": true}` (responseMode: responseNode) so the caller is not blocked.
 
 **Interaction `tipo` values** (confirmed from production data): `whatsapp_inbound` (customer reply), `whatsapp_outbound` (AI reply sent), `conversation_summary` (AI-generated summary saved at end of session). These are set by n8n HTTP Request nodes — not by the CRM API.
 
 **Contact detail page** (`/contatti/[id]`): the Server Component fetches conversation summaries (`interactions` where `tipo='conversation_summary'`) and distinct session count, passing them as props to `ContactDetailClient`. The client shows: conversation count, last contact date (`ultima_interazione`), active-session badge (`n8n_session_id`), collapsible archive of past summaries, and always-visible WhatsApp start button (re-starting is allowed).
 
 `notification_queue` table stores outbound emails queued by `/api/notifications/email`. No SMTP sender is wired up by default.
+
+### WhatsApp Campaigns (Manutenzione / Eventi)
+Migration v4 in `scripts/schema.sql`: tables `campaigns` (`tipo` manutenzione|eventi, `titolo`, `ai_prompt`, `target_type` all|folder|tag + `target_id`, `status` bozza|inviata), `campaign_files`, `campaign_recipients` (`status` inviato|errore|risposto, `session_id`, `replied_at`, `files_sent_at`), column `contacts.active_campaign_id`, public Storage bucket `campaign-files`.
+
+- Every campaign opens with Meta template **`capobianco_novita`** (it, MARKETING, approved), defined in `lib/whatsapp-templates.ts`. The commercial template `capobianco_crm` (workflow 01) is separate and untouched.
+- Sending is done **directly from the CRM** via WhatsApp Cloud API (`lib/whatsapp.ts`), not n8n. The UI (`components/campaigns/CampaignEditor.tsx`) fetches `GET /api/campaigns/[id]/recipients` (skips contacts already reached) and loops `POST /api/campaigns/[id]/send` one contact at a time (avoids Vercel timeouts). Each send sets `contacts.n8n_session_id = camp_{campaignId}_{contactId}_{ts}`, `active_campaign_id`, `wa_contact_id`, and logs a `whatsapp_outbound` interaction with `agente = campagna_{tipo}`.
+- Recipients: `lib/campaigns.ts` `resolveRecipients()` — contacts with phone, paginated past the 1000-row PostgREST cap, deduplicated by normalized WA number.
+- Files are uploaded browser → Supabase Storage via signed URL (`POST /api/campaigns/[id]/files/sign`, then `POST /api/campaigns/[id]/files` to register). Limits in `lib/campaign-config.ts` (WA media limits). `public_url` is stored so n8n can send media by link.
+- `POST /api/contacts/[id]/start-whatsapp` clears `active_campaign_id` (a commercial conversation takes over).
+- Write actions are admin-only; salespeople see campaigns read-only.
+- **Inbound routing (n8n)**: `00 WhatsApp Ingresso` has `IF_Is_Campaign` after `SET_Merge_Contact_ID`: if `n8n_session_id` starts with `camp_` it calls `HTTP_Trigger_Campaign` → webhook `capobianco/campagna-turn` (workflow 02), otherwise `HTTP_Trigger_Agent02` → 01b as before. Routing is by session prefix (not `active_campaign_id`) so 00 does not depend on migration v4.
+- **Workflow 02 Campagne AI** (`fgUYabZktIhFdzmx`): `TRIGGER_Campaign_Turn → RESPOND_Ack → CODE_Init` (parses `campaign_id` from `camp_{campaignId}_{contactId}_{ts}`) `→ HTTP_Save_Inbound → HTTP_Load_Campaign` (single object with embedded `campaign_files` and this contact's `campaign_recipients`) `→ HTTP_Load_History → CODE_Build_Prompt` (system = `campaigns.ai_prompt` + fixed context/rules) `→ HTTP_Claude_Reply → CODE_Parse_Reply` (text + `---METADATA---` `{send_files, not_interested}`) `→ HTTP_WA_Send_Reply → HTTP_Save_Outbound → HTTP_Update_Recipient` (status `risposto`) `→ IF_Send_Files → CODE_File_Items → HTTP_WA_Send_Media` (image/video/document by link, batch 1) `→ CODE_Collect_Files → HTTP_Mark_Files_Sent → HTTP_Save_Files_Log`. Files are sent once per contact, only when the AI sets `send_files=true` (customer did not refuse). Agent name in interactions: `ANGELA_AI`.
 
 ### Products Search
 `GET /api/products/search?categoria=...&provincia=...&budget=...` returns scored product matches. Products are stored in the `products` table.
@@ -174,6 +186,8 @@ API routes that n8n calls accept `Authorization: Bearer <CRM_API_TOKEN>` via `li
 | `/classifica` | Leaderboard (`LeaderboardClient`, calls `get_leaderboard` RPC) |
 | `/impostazioni` | Admin-only user management (`UsersManager` client) |
 | `/calendario` | Monthly calendar for appointments (`CalendarioClient`) |
+| `/manutenzione`, `/manutenzione/[id]` | Campagne WA manutenzione (lista + editor) — vedi "WhatsApp Campaigns" |
+| `/eventi`, `/eventi/[id]` | Campagne WA eventi (lista + editor) — vedi "WhatsApp Campaigns" |
 
 ## n8n Workflow IDs
 
@@ -184,6 +198,7 @@ API routes that n8n calls accept `Authorization: Bearer <CRM_API_TOKEN>` via `li
 | `00 WhatsApp Invio Template` (outbound template sender) | `a5aEt1j7n19EHVc8` |
 | `01 Avvio Conversazione da CRM` (CRM UI → greeting → set wa_contact_id → trigger 01b) | `qvRwSaPpXCwDMSqv` |
 | `01b AI Turn Handler` (history load, GPT-4o, WA reply, appointment booking) | `q0xmpvyu7PLEIDiS` |
+| `02 Campagne AI` (Manutenzione/Eventi replies: campaign prompt, Claude, WA reply, attachments) | `fgUYabZktIhFdzmx` |
 
 ### Workflow 01 Avvio Conversazione node sequence (6 nodes)
 

@@ -246,3 +246,69 @@ ALTER TABLE contacts ADD COLUMN IF NOT EXISTS ricontattare_dopo BOOLEAN DEFAULT 
 ALTER TABLE contacts ADD COLUMN IF NOT EXISTS contattato_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_contacts_contattato ON contacts(contattato_at);
 CREATE INDEX IF NOT EXISTS idx_sales_contact ON sales(contact_id);
+
+-- ============================================================
+-- MIGRATION v4 — Campagne WhatsApp (Manutenzione / Eventi)
+-- Esegui nel SQL Editor di Supabase
+-- ============================================================
+CREATE TABLE IF NOT EXISTS campaigns (
+  id            BIGSERIAL PRIMARY KEY,
+  tipo          TEXT NOT NULL CHECK (tipo IN ('manutenzione','eventi')),
+  titolo        TEXT NOT NULL,
+  ai_prompt     TEXT,
+  target_type   TEXT NOT NULL DEFAULT 'all' CHECK (target_type IN ('all','folder','tag')),
+  target_id     BIGINT,
+  status        TEXT NOT NULL DEFAULT 'bozza' CHECK (status IN ('bozza','inviata')),
+  created_by_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  sent_at       TIMESTAMPTZ
+);
+ALTER TABLE campaigns DISABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_campaigns_tipo ON campaigns(tipo);
+
+-- File allegati (locandine, PDF...) inviati dopo la prima risposta del cliente
+CREATE TABLE IF NOT EXISTS campaign_files (
+  id           BIGSERIAL PRIMARY KEY,
+  campaign_id  BIGINT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  file_name    TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  public_url   TEXT NOT NULL,
+  mime_type    TEXT NOT NULL,
+  size_bytes   BIGINT NOT NULL DEFAULT 0,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE campaign_files DISABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_campaign_files_campaign ON campaign_files(campaign_id);
+
+-- Destinatari: un record per contatto a cui è stato inviato il template
+CREATE TABLE IF NOT EXISTS campaign_recipients (
+  campaign_id   BIGINT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  contact_id    BIGINT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  status        TEXT NOT NULL DEFAULT 'inviato' CHECK (status IN ('inviato','errore','risposto')),
+  error         TEXT,
+  wa_message_id TEXT,
+  session_id    TEXT,
+  sent_at       TIMESTAMPTZ,
+  replied_at    TIMESTAMPTZ,   -- impostato da n8n alla prima risposta
+  files_sent_at TIMESTAMPTZ,   -- impostato da n8n dopo l'invio degli allegati
+  PRIMARY KEY (campaign_id, contact_id)
+);
+ALTER TABLE campaign_recipients DISABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS idx_campaign_recipients_contact ON campaign_recipients(contact_id);
+
+-- Campagna attiva sul contatto (n8n "00 WhatsApp Ingresso" instrada le risposte
+-- in base al prefisso "camp_" di n8n_session_id). Azzerata da start-whatsapp.
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS active_campaign_id BIGINT REFERENCES campaigns(id) ON DELETE SET NULL;
+
+-- Storage: bucket pubblico (WhatsApp scarica i media da URL pubblico)
+INSERT INTO storage.buckets (id, name, public, file_size_limit)
+VALUES ('campaign-files', 'campaign-files', true, 52428800)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "campaign_files_insert" ON storage.objects;
+DROP POLICY IF EXISTS "campaign_files_select" ON storage.objects;
+DROP POLICY IF EXISTS "campaign_files_delete" ON storage.objects;
+CREATE POLICY "campaign_files_insert" ON storage.objects FOR INSERT TO anon WITH CHECK (bucket_id = 'campaign-files');
+CREATE POLICY "campaign_files_select" ON storage.objects FOR SELECT TO anon USING (bucket_id = 'campaign-files');
+CREATE POLICY "campaign_files_delete" ON storage.objects FOR DELETE TO anon USING (bucket_id = 'campaign-files');

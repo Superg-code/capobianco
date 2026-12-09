@@ -41,6 +41,7 @@ export type Database = {
           conversation_summary: string | null; folder_id: number | null;
           ricontattare_dopo: boolean | null;
           contattato_at: string | null;
+          active_campaign_id: number | null;
         };
         Insert: {
           id?: number; first_name: string; last_name: string;
@@ -61,6 +62,7 @@ export type Database = {
           conversation_summary?: string | null; folder_id?: number | null;
           ricontattare_dopo?: boolean | null;
           contattato_at?: string | null;
+          active_campaign_id?: number | null;
         };
         Update: {
           id?: number; first_name?: string; last_name?: string;
@@ -81,6 +83,7 @@ export type Database = {
           conversation_summary?: string | null; folder_id?: number | null;
           ricontattare_dopo?: boolean | null;
           contattato_at?: string | null;
+          active_campaign_id?: number | null;
         };
         Relationships: [
           { foreignKeyName: "contacts_created_by_id_fkey"; columns: ["created_by_id"]; referencedRelation: "users"; referencedColumns: ["id"] }
@@ -212,6 +215,60 @@ export type Database = {
         Row: { folder_id: number; tag_id: number };
         Insert: { folder_id: number; tag_id: number };
         Update: { folder_id?: number; tag_id?: number };
+        Relationships: [];
+      };
+      campaigns: {
+        Row: {
+          id: number; tipo: "manutenzione" | "eventi"; titolo: string; ai_prompt: string | null;
+          target_type: "all" | "folder" | "tag"; target_id: number | null;
+          status: "bozza" | "inviata"; created_by_id: number | null;
+          created_at: string; updated_at: string; sent_at: string | null;
+        };
+        Insert: {
+          id?: number; tipo: "manutenzione" | "eventi"; titolo: string; ai_prompt?: string | null;
+          target_type?: "all" | "folder" | "tag"; target_id?: number | null;
+          status?: "bozza" | "inviata"; created_by_id?: number | null;
+          created_at?: string; updated_at?: string; sent_at?: string | null;
+        };
+        Update: {
+          id?: number; tipo?: "manutenzione" | "eventi"; titolo?: string; ai_prompt?: string | null;
+          target_type?: "all" | "folder" | "tag"; target_id?: number | null;
+          status?: "bozza" | "inviata"; created_by_id?: number | null;
+          created_at?: string; updated_at?: string; sent_at?: string | null;
+        };
+        Relationships: [];
+      };
+      campaign_files: {
+        Row: {
+          id: number; campaign_id: number; file_name: string; storage_path: string;
+          public_url: string; mime_type: string; size_bytes: number; created_at: string;
+        };
+        Insert: {
+          id?: number; campaign_id: number; file_name: string; storage_path: string;
+          public_url: string; mime_type: string; size_bytes?: number; created_at?: string;
+        };
+        Update: {
+          id?: number; campaign_id?: number; file_name?: string; storage_path?: string;
+          public_url?: string; mime_type?: string; size_bytes?: number; created_at?: string;
+        };
+        Relationships: [];
+      };
+      campaign_recipients: {
+        Row: {
+          campaign_id: number; contact_id: number; status: "inviato" | "errore" | "risposto";
+          error: string | null; wa_message_id: string | null; session_id: string | null;
+          sent_at: string | null; replied_at: string | null; files_sent_at: string | null;
+        };
+        Insert: {
+          campaign_id: number; contact_id: number; status?: "inviato" | "errore" | "risposto";
+          error?: string | null; wa_message_id?: string | null; session_id?: string | null;
+          sent_at?: string | null; replied_at?: string | null; files_sent_at?: string | null;
+        };
+        Update: {
+          campaign_id?: number; contact_id?: number; status?: "inviato" | "errore" | "risposto";
+          error?: string | null; wa_message_id?: string | null; session_id?: string | null;
+          sent_at?: string | null; replied_at?: string | null; files_sent_at?: string | null;
+        };
         Relationships: [];
       };
     };

@@ -10,6 +10,8 @@ import {
   Settings,
   Tractor,
   CalendarDays,
+  Wrench,
+  PartyPopper,
 } from "lucide-react";
 import { clsx } from "clsx";
 
@@ -26,6 +28,8 @@ const navItems: NavItem[] = [
   { href: "/vendite", label: "Vendite", icon: TrendingUp },
   { href: "/classifica", label: "Classifica", icon: Trophy },
   { href: "/calendario", label: "Calendario", icon: CalendarDays },
+  { href: "/manutenzione", label: "Manutenzione", icon: Wrench },
+  { href: "/eventi", label: "Eventi", icon: PartyPopper },
   { href: "/impostazioni", label: "Impostazioni", icon: Settings, adminOnly: true },
 ];
 
