@@ -95,7 +95,7 @@ Tags are color-coded labels (`GET/POST /api/tags`, `DELETE /api/tags/[id]`). Con
 
 `app/(dashboard)/contatti/FoldersPanel.tsx` renders the sidebar with folder list (including RSA/NR virtual entries), counts, rename/delete actions, and a per-folder bulk WhatsApp button (hover to reveal). The WA button calls `GET /api/contacts/bulk-whatsapp?folder_id=<id>` then iterates `POST /api/contacts/{id}/start-whatsapp`.
 
-The contacts page (`app/(dashboard)/contatti/page.tsx`) reads `?folder=<id|RSA|NR>` from the URL to filter contacts. Tag badges for all contacts on the current page are loaded in a single `contact_tags` batch query (avoids N+1).
+The contacts page (`app/(dashboard)/contatti/page.tsx`) reads `?folder=<id|RSA|NR>` from the URL to filter contacts. The folder + search filter lives in `lib/contacts-filter.ts` (`applyContactsFilter`, `fetchAllFilteredContacts`, paginated past the 1000-row cap) and is shared by the page, `GET /api/contacts/ids` ("Seleziona tutti i N contatti" across pages) and `GET /api/contacts/bulk-whatsapp?folder=<id|RSA|NR|RD|AP|CC>&q=` (legacy `?folder_id=` still accepted). The admin WhatsApp button in the page header is scoped to the active folder/search ("Contatta tutti in «cartella»"); with a selection, "Contatta selezionati" contacts only the selected IDs. Moving a selection uses `POST /api/contacts/bulk-move` `{ ids, folder_id }`. Pagination shows page numbers plus a "Vai a pagina" input. Tag badges for all contacts on the current page are loaded in a single `contact_tags` batch query (avoids N+1).
 
 ### Email Notifications
 

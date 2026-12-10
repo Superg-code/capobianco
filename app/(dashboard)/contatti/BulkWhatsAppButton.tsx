@@ -3,16 +3,46 @@
 import { useState } from "react";
 import { MessageCircle, X, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 
-type EligibleContact = { id: number; first_name: string; last_name: string; phone: string };
+type EligibleContact = { id: number };
 
 type Phase = "idle" | "confirm" | "running" | "done";
 
-export default function BulkWhatsAppButton() {
+type Props = {
+  /** Cartella attiva (id reale o RSA/NR/RD/AP/CC). null = tutti i contatti. */
+  folder?: string | null;
+  folderLabel?: string | null;
+  /** Ricerca attiva: se presente, si contattano solo i risultati della ricerca. */
+  q?: string;
+  total?: number;
+  /** Se passato, contatta SOLO questi contatti (selezione manuale). */
+  ids?: number[];
+  compact?: boolean;
+  onDone?: () => void;
+};
+
+export default function BulkWhatsAppButton({ folder = null, folderLabel = null, q = "", total, ids, compact, onDone }: Props) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [confirmText, setConfirmText] = useState("");
   const [contacts, setContacts] = useState<EligibleContact[]>([]);
   const [progress, setProgress] = useState(0);
   const [errors, setErrors] = useState(0);
+  const [skipped, setSkipped] = useState(0);
+
+  const scopeText = ids
+    ? `i ${ids.length} contatti selezionati`
+    : folderLabel
+    ? `tutti i contatti in «${folderLabel}»${q ? ` che corrispondono a "${q}"` : ""}`
+    : q
+    ? `tutti i contatti che corrispondono a "${q}"`
+    : "tutti i contatti";
+
+  const buttonLabel = ids
+    ? `Contatta selezionati (${ids.length})`
+    : folderLabel
+    ? `Contatta tutti in «${folderLabel}»${total !== undefined ? ` (${total})` : ""}`
+    : q
+    ? `Contatta risultati ricerca${total !== undefined ? ` (${total})` : ""}`
+    : "Avvia tutte le conversazioni WhatsApp";
 
   async function openModal() {
     setConfirmText("");
@@ -26,6 +56,8 @@ export default function BulkWhatsAppButton() {
     setContacts([]);
     setProgress(0);
     setErrors(0);
+    setSkipped(0);
+    if (phase === "done") onDone?.();
   }
 
   async function handleConfirm() {
@@ -34,10 +66,19 @@ export default function BulkWhatsAppButton() {
     setPhase("running");
     setProgress(0);
     setErrors(0);
+    setSkipped(0);
 
-    const res = await fetch("/api/contacts/bulk-whatsapp");
-    const data = await res.json();
-    const eligible: EligibleContact[] = data.contacts ?? [];
+    let eligible: EligibleContact[];
+    if (ids) {
+      eligible = ids.map((id) => ({ id }));
+    } else {
+      const params = new URLSearchParams();
+      if (folder) params.set("folder", folder);
+      if (q) params.set("q", q);
+      const res = await fetch(`/api/contacts/bulk-whatsapp${params.toString() ? `?${params}` : ""}`);
+      const data = await res.json().catch(() => ({}));
+      eligible = data.contacts ?? [];
+    }
     setContacts(eligible);
 
     if (eligible.length === 0) {
@@ -46,16 +87,20 @@ export default function BulkWhatsAppButton() {
     }
 
     let errCount = 0;
+    let skipCount = 0;
     for (let i = 0; i < eligible.length; i++) {
       const contact = eligible[i];
       try {
         const r = await fetch(`/api/contacts/${contact.id}/start-whatsapp`, { method: "POST" });
-        if (!r.ok) errCount++;
+        // 400 = contatto senza numero di telefono (possibile solo con selezione manuale)
+        if (r.status === 400) skipCount++;
+        else if (!r.ok) errCount++;
       } catch {
         errCount++;
       }
       setProgress(i + 1);
       setErrors(errCount);
+      setSkipped(skipCount);
     }
 
     setPhase("done");
@@ -67,10 +112,12 @@ export default function BulkWhatsAppButton() {
     <>
       <button
         onClick={openModal}
-        className="flex items-center gap-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white font-semibold text-sm px-4 py-2 rounded-lg transition-colors"
+        className={`flex items-center gap-2 bg-[#25D366] hover:bg-[#1ebe5d] text-white font-semibold text-sm rounded-lg transition-colors ${
+          compact ? "px-3 py-1.5" : "px-4 py-2"
+        }`}
       >
         <MessageCircle className="w-4 h-4" />
-        Avvia tutte le conversazioni WhatsApp
+        {buttonLabel}
       </button>
 
       {phase !== "idle" && (
@@ -78,7 +125,7 @@ export default function BulkWhatsAppButton() {
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={closeModal} />
           <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 p-6 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-heading font-bold text-text text-lg">Avvia tutte le conversazioni</h2>
+              <h2 className="font-heading font-bold text-text text-lg">Avvia conversazioni WhatsApp</h2>
               {phase !== "running" && (
                 <button onClick={closeModal} className="p-1.5 hover:bg-gray-100 rounded-lg">
                   <X className="w-4 h-4 text-text-muted" />
@@ -91,8 +138,9 @@ export default function BulkWhatsAppButton() {
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-1">
                   <p className="text-sm font-semibold text-amber-800">Attenzione</p>
                   <p className="text-sm text-amber-700">
-                    Questa azione avvierà una nuova conversazione WhatsApp per tutti i contatti con numero di telefono,
-                    inclusi quelli con conversazione già in corso. L'operazione non è reversibile.
+                    Questa azione avvierà una nuova conversazione WhatsApp per{" "}
+                    <strong>{scopeText}</strong> con numero di telefono, inclusi quelli con conversazione
+                    già in corso. L&apos;operazione non è reversibile.
                   </p>
                 </div>
                 <div>
@@ -159,8 +207,11 @@ export default function BulkWhatsAppButton() {
                     <p className="text-sm font-semibold text-text">
                       {contacts.length === 0
                         ? "Nessun contatto disponibile"
-                        : `${progress - errors} conversazioni avviate`}
+                        : `${progress - errors - skipped} conversazioni avviate`}
                     </p>
+                    {skipped > 0 && (
+                      <p className="text-xs text-text-muted">{skipped} saltati perché senza numero di telefono</p>
+                    )}
                     {contacts.length > 0 && errors > 0 && (
                       <p className="text-xs text-amber-600">{errors} non avviate per errore</p>
                     )}

@@ -7,6 +7,7 @@ import { Plus, Upload } from "lucide-react";
 import ContactsTable from "./ContactsTable";
 import BulkWhatsAppButton from "./BulkWhatsAppButton";
 import FoldersPanel from "./FoldersPanel";
+import { applyContactsFilter, VIRTUAL_FOLDERS } from "@/lib/contacts-filter";
 
 type SearchParams = { q?: string; page?: string; folder?: string };
 
@@ -76,34 +77,10 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
       { count: "exact" }
     )
     .order("updated_at", { ascending: false })
+    .order("id", { ascending: false })
     .range(offset, offset + limit - 1);
 
-  if (folderParam === "RSA") {
-    query = query
-      .not("wa_contact_id", "is", null)
-      .not("ultima_interazione", "is", null)
-      .is("appointment_date", null);
-  } else if (folderParam === "NR") {
-    query = query
-      .not("wa_contact_id", "is", null)
-      .is("ultima_interazione", null);
-  } else if (folderParam === "RD") {
-    query = query
-      .eq("ricontattare_dopo", true)
-      .is("appointment_date", null);
-  } else if (folderParam === "CC") {
-    query = query.or(ccOrFilter(allVendutiIds));
-  } else if (folderParam === "AP") {
-    query = query.in("id", apIds.length > 0 ? apIds : [-1]);
-  } else if (folderParam) {
-    query = query.eq("folder_id", Number(folderParam));
-  }
-
-  if (q) {
-    query = query.or(
-      `first_name.ilike.%${q}%,last_name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%,company.ilike.%${q}%,city.ilike.%${q}%`
-    );
-  }
+  query = applyContactsFilter(query, folderParam, q, { apIds, vendutiIds: allVendutiIds });
 
   const { data, count } = await query;
 
@@ -167,9 +144,11 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
           </p>
         </div>
         <div className="flex gap-3 flex-wrap justify-end">
-          {isAdmin && <BulkWhatsAppButton />}
+          {isAdmin && (
+            <BulkWhatsAppButton folder={folderParam} folderLabel={folderLabel} q={q} total={total} />
+          )}
           <Link
-            href={`/contatti/importa${folderParam && !["RSA", "NR", "RD", "AP", "CC"].includes(folderParam) ? `?folder=${folderParam}` : ""}`}
+            href={`/contatti/importa${folderParam && !(VIRTUAL_FOLDERS as readonly string[]).includes(folderParam) ? `?folder=${folderParam}` : ""}`}
             className="flex items-center gap-2 border border-gray-200 hover:bg-gray-50 text-text font-semibold text-sm px-4 py-2 rounded-lg transition-colors"
           >
             <Upload className="w-4 h-4" />
@@ -212,6 +191,7 @@ export default async function ContattiPage({ searchParams }: { searchParams: Sea
             totalPages={totalPages}
             q={q}
             activeFolder={folderParam}
+            isAdmin={isAdmin}
           />
         </div>
       </div>

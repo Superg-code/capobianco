@@ -1,8 +1,11 @@
-import { supabase } from "@/lib/supabase";
 import { getSession } from "@/lib/auth";
+import { fetchAllFilteredContacts } from "@/lib/contacts-filter";
 import { NextResponse } from "next/server";
 
-// Returns contacts with a phone number, optionally filtered by folder_id
+// Restituisce i contatti con numero di telefono che corrispondono al filtro:
+//   ?folder=<id|RSA|NR|RD|AP|CC>&q=<ricerca>   (stesso filtro della lista contatti)
+//   ?folder_id=<id>                              (compatibilità: solo cartella reale)
+// Senza parametri: tutti i contatti con telefono.
 export async function GET(req: Request) {
   const session = await getSession();
   if (!session || session.role !== "admin") {
@@ -10,18 +13,13 @@ export async function GET(req: Request) {
   }
 
   const url = new URL(req.url);
-  const folderId = url.searchParams.get("folder_id");
+  const folder = url.searchParams.get("folder") || url.searchParams.get("folder_id") || null;
+  const q = url.searchParams.get("q") ?? "";
 
-  let query = supabase
-    .from("contacts")
-    .select("id, first_name, last_name, phone")
-    .not("phone", "is", null)
-    .order("updated_at", { ascending: false });
-
-  if (folderId) {
-    query = query.eq("folder_id", Number(folderId));
+  try {
+    const contacts = await fetchAllFilteredContacts(folder, q, { onlyWithPhone: true });
+    return NextResponse.json({ contacts });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
-
-  const { data } = await query;
-  return NextResponse.json({ contacts: data ?? [] });
 }
